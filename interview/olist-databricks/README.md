@@ -10,11 +10,11 @@
 
 ## Overview
 
-Designed a lakehouse on Databricks for a retail group that runs several store chains and wants to manage them in one system. Each chain keeps its own point-of-sale, order and inventory systems, so the platform integrates their data into one model with shared store and product master data. Public product pages and prices are also crawled from many store sites, so the group can compare prices and assortment.
+Designed a Databricks lakehouse for a retail group that wants to manage several store chains in one system. It integrates each chain's point-of-sale, order and inventory data under shared store and product master data, and adds public product pages and prices crawled from many store sites to compare prices and assortment.
 
-End users read analytics dashboards scoped to their role, from group executives to store managers. On the same data, AI agents write period reports and support analysis, and a machine-learning branch forecasts demand and trends so the business can plan stock and promotions.
+End users, from executives to store managers, get dashboards scoped to their role. AI agents write period reports and support analysis, and a machine-learning branch forecasts demand and trends to plan stock and promotions.
 
-The target is a paid Databricks workspace on AWS. The prototype replays about 99,000 public orders from 2016 to 2018 as one chain, so it proves the pipeline pattern and not the multi-chain parts.
+The target is a paid workspace on AWS. The prototype replays about 99,000 public orders (2016 to 2018) as one chain, so it proves the pipeline pattern, not the multi-chain parts.
 
 ## Responsibilities
 
