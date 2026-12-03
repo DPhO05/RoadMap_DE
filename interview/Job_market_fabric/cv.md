@@ -32,7 +32,7 @@ A planned platform that collects job postings from public sources, keeps their c
 - **Human in the loop.** The flow pauses to clarify a question, confirm extracted CV skills, or approve loosening a filter the user set.
 - **Interrupt and resume.** Each pause saves an expiring checkpoint with masked skills, not CV text. Earlier steps are read-only, so a resume can replay them safely.
 - **Safety and evaluation.** Read-only tools against indirect prompt injection, and a planned test set on which the multi-agent version has to beat a single agent.
-- **Tech:** Lambda, Bedrock, S3 Vectors and Athena.
+- **Tech (planned):** LangGraph for the state graph, interrupts and checkpoints, LangChain for model and tool integrations, on Lambda with Bedrock, S3 Vectors and Athena.
 
 ### Security, Cost and Delivery
 

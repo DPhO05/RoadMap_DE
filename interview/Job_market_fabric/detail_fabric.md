@@ -619,7 +619,7 @@ publish_all_items(target)
 | Lambda crawler, Step Functions crawl, EventBridge Scheduler | Crawl có nhịp 1 request mỗi giây sẽ trả CU cho thời gian chờ trên một capacity. User data functions dừng ở 240 giây [S53]. |
 | S3 raw | File có versioning và lifecycle, thiết kế không bao giờ sửa. Versioning của OneLake: chưa kiểm. Crawl không phụ thuộc capacity. |
 | Secrets Manager | Giữ khoá API của nguồn, ngay cạnh crawler. |
-| Agent cho người tìm việc (Lambda, Bedrock, Guardrails) | Fabric data agent không nhận tiếng Việt và file CV [S23]. Agent tự viết đã được thiết kế trên Bedrock. |
+| Agent cho người tìm việc (Lambda, Bedrock, Guardrails) | Fabric data agent không nhận tiếng Việt và file CV [S23]. Agent dự kiến viết bằng LangGraph và LangChain, chạy trên Lambda với Bedrock [S66]. |
 | Bedrock Knowledge Bases, S3 Vectors | Knowledge Bases trên S3 Vectors đã có trong thiết kế [S46]. Warehouse không có kiểu vector [S12]. |
 | Athena | Đổi vai: không còn đọc Silver, mà cho agent chạy SQL chỉ đọc trên bản sao phục vụ. |
 | IAM, KMS, CloudWatch, SNS, Budgets | Vẫn cần cho phần AWS. SNS nhận thêm báo động "không có bản xuất mới". |
@@ -940,3 +940,4 @@ Kiểm chứng:
 - S63: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_outbound_getting_started.html
 - S64: LEARN/fabric/data-warehouse/source-control (2026-07-30), có phần preview
 - S65: LEARN/sql/t-sql/language-elements/try-catch-transact-sql và LEARN/sql/t-sql/language-elements/throw-transact-sql (áp dụng cho Warehouse in Microsoft Fabric), LEARN/sql/t-sql/statements/set-xact-abort-transact-sql (không nêu Warehouse, mặc định OFF)
+- S66: https://docs.langchain.com/oss/python/langgraph/interrupts và https://docs.langchain.com/oss/python/langgraph/overview
