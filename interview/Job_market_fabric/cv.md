@@ -30,9 +30,9 @@ A planned platform that collects job postings from public sources, keeps their c
 - **Agentic retrieval.** Designed query rewriting, hybrid search merged by reciprocal rank fusion, and graded results with at most two corrective retries.
 - **Grounding.** Numbers come from predefined SQL templates on a copy of Gold, and code computes the CV match score. A verifier checks citations and digits, redoes once, then falls back to a plain result list.
 - **Human in the loop.** The flow pauses to clarify a question, confirm extracted CV skills, or approve loosening a filter the user set.
-- **Interrupt and resume.** Each pause saves an expiring checkpoint with masked skills, not CV text. Earlier steps are read-only, so a resume can replay them safely.
+- **Interrupt and resume.** Each pause saves an expiring checkpoint with masked skills, not CV text. A resume replays only the paused step, so earlier steps do not run again.
 - **Safety and evaluation.** Read-only tools against indirect prompt injection, and a planned test set on which the multi-agent version has to beat a single agent.
-- **Tech (planned):** LangGraph for the state graph, interrupts and checkpoints, LangChain for model and tool integrations, on Lambda with Bedrock, S3 Vectors and Athena.
+- **Tech (planned):** LangGraph for the state graph, interrupts and checkpoints, LangChain for model and tool integrations, on Lambda with Bedrock, S3 Vectors, Athena and DynamoDB.
 
 ### Security, Cost and Delivery
 
@@ -43,5 +43,5 @@ A planned platform that collects job postings from public sources, keeps their c
 ## Technologies
 
 - **Microsoft Fabric:** OneLake, Lakehouse, Delta Lake, Spark notebooks, Warehouse, pipelines, Direct Lake, Power BI
-- **AWS:** S3, Lambda, Step Functions, Bedrock, CDK
+- **AWS:** S3, Lambda, Step Functions, DynamoDB, Bedrock, CDK
 - **Languages:** Python (PySpark), SQL, T-SQL
