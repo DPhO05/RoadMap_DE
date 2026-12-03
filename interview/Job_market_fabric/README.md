@@ -4,7 +4,7 @@
 
 **Variant:** An alternative to the all-AWS design in [../README.md](../README.md), which stays the cheaper choice at an estimated 19 to 24 USD a month. Why not stay on AWS: this variant costs more; it moves Bronze to Gold to Fabric, keeps the same rules, and gives analysts Power BI.
 
-![Job Market Data Platform HLD, AWS and Microsoft Fabric](job_market_fabric_hld.png)
+![Job Market Data Platform HLD, solution approach](job_market_fabric_approach.png)
 
 ## Overview
 
@@ -17,7 +17,7 @@ A planned data platform for job postings from public sources: Power BI trends fo
 - **Two handoffs:** Planned a read-only OneLake S3 shortcut for raw files, and a daily export (Gold extract, plus job documents from Silver) that a Lambda export puller copies back to S3.
 - Planned collection rules: respect `robots.txt`, at most 1 request per second per domain.
 
-The diagram numbers 12 steps, from the crawl (1) to the readers (11, 12).
+The diagram shows the approach. The detailed diagram, with 12 numbered steps, is in [detail_fabric.md](detail_fabric.md) (Vietnamese).
 
 ## What Fabric Does and Why
 
