@@ -1,12 +1,12 @@
 # Job Market Data Platform: bản lai AWS và Microsoft Fabric
 
-Tài liệu thiết kế, bản lai v0.2, ngày 2026-12-03. Tài liệu giải thích phần nào của thiết kế AWS được chuyển sang Microsoft Fabric, vì sao, dùng thế nào, và mất gì.
+Tài liệu thiết kế, bản lai v0.3, ngày 2026-12-03. Tài liệu giải thích phần nào của thiết kế AWS được chuyển sang Microsoft Fabric, vì sao, dùng thế nào, và mất gì.
 
-**Trạng thái:** đây là thiết kế. Chưa có code pipeline. Chưa có gì chạy trên AWS hay Fabric. Các quy tắc MERGE của Silver và nạp Gold đã được kiểm bằng DuckDB với dữ liệu giả. Bản Delta và bản T-SQL chưa chạy. Chưa nguồn tin nào được duyệt điều khoản.
+**Trạng thái:** đây là thiết kế. Chưa có code pipeline. Chưa có gì chạy trên AWS hay Fabric. Các quy tắc MERGE của Silver và nạp Gold đã được kiểm bằng DuckDB với dữ liệu giả. Bản Delta và bản T-SQL chưa chạy. Ba điểm dừng, resume, hạn dùng và trạng thái đã lưu của agent đã được kiểm bằng LangGraph trên máy cá nhân, với dữ liệu giả và không có LLM. Đăng nhập và việc nới bộ lọc do agent tự thêm thì chưa kiểm. Chưa nguồn tin nào được duyệt điều khoản.
 
 Đây là một biến thể. Thiết kế AWS thuần vẫn là lựa chọn rẻ hơn, ước tính 19 đến 24 USD mỗi tháng. Biến thể này đắt hơn. Nó chuyển Bronze tới Gold sang Fabric, giữ nguyên các quy tắc, và cho analyst dùng Power BI.
 
-Ký hiệu: `[S12]` trỏ tới trang ở mục 12. "chưa kiểm" là chưa mở được trang nào nói rõ điều đó, hoặc chưa chạy thử. Mọi đoạn code đều ghi "mẫu, chưa chạy".
+Ký hiệu: `[S12]` trỏ tới trang ở mục 12. "chưa kiểm" là chưa mở được trang nào nói rõ điều đó, hoặc chưa chạy thử. Mọi đoạn code đều ghi "mẫu, chưa chạy", trừ đoạn LangGraph ở mục 6.1.
 
 ## 1. Dự án làm gì
 
@@ -35,7 +35,7 @@ Hình có 12 bước đánh số. Mục 7 đi theo đúng 12 bước này.
 | 9 | Pipeline xuất bản trích Gold và job documents ra Lakehouse Files, ghi manifest sau cùng | Fabric |
 | 10 | Lambda export puller kéo bản xuất về S3 | AWS |
 | 11 | Analyst xem Power BI qua Direct Lake semantic model | Fabric |
-| 12 | Người tìm việc hỏi agent. Agent đọc Athena và Bedrock Knowledge Bases | AWS |
+| 12 | Người tìm việc hỏi agent. Agent đọc Athena và Bedrock Knowledge Bases. Khi cần người quyết, agent lưu checkpoint và dừng | AWS |
 
 ## 3. Bảng trước và sau
 
@@ -56,7 +56,7 @@ Hình có 12 bước đánh số. Mục 7 đi theo đúng 12 bước này.
 | SQL ad hoc trên Silver | Athena | SQL analytics endpoint | thay |
 | Quyền người đọc | Lake Formation | OneLake security cho Silver, quyền SQL cho Gold | thay |
 | Phục vụ analyst | SQL trên Redshift, Lambda gửi báo cáo | Direct Lake semantic model, Power BI. Fabric data agent là tuỳ chọn | thay |
-| Agent cho người tìm việc | Lambda, Bedrock, Guardrails | Như cũ | giữ |
+| Agent cho người tìm việc | Lambda, Bedrock, Guardrails | Như cũ, thêm điểm dừng hỏi người dùng và checkpoint (mục 6.1) | giữ và thêm |
 | Vector index | Bedrock Knowledge Bases trên S3 Vectors | Như cũ | giữ |
 | SQL của agent | Redshift Gold | Athena trên bản sao phục vụ (serving copy) ở S3 | đổi nguồn |
 | Job documents | Glue ETL ghi ra S3 | Notebook ghi từ Silver, export puller đồng bộ về S3 | thay |
@@ -619,13 +619,98 @@ publish_all_items(target)
 | Lambda crawler, Step Functions crawl, EventBridge Scheduler | Crawl có nhịp 1 request mỗi giây sẽ trả CU cho thời gian chờ trên một capacity. User data functions dừng ở 240 giây [S53]. |
 | S3 raw | File có versioning và lifecycle, thiết kế không bao giờ sửa. Versioning của OneLake: chưa kiểm. Crawl không phụ thuộc capacity. |
 | Secrets Manager | Giữ khoá API của nguồn, ngay cạnh crawler. |
-| Agent cho người tìm việc (Lambda, Bedrock, Guardrails) | Fabric data agent không nhận tiếng Việt và file CV [S23]. Agent dự kiến viết bằng LangGraph và LangChain, chạy trên Lambda với Bedrock [S66]. |
+| Agent cho người tìm việc (Lambda, Bedrock, Guardrails) | Fabric data agent không nhận tiếng Việt và file CV [S23]. Agent dự kiến viết bằng LangGraph và LangChain [S66], chạy trên Lambda với Bedrock. Chi tiết ở mục 6.1. |
 | Bedrock Knowledge Bases, S3 Vectors | Knowledge Bases trên S3 Vectors đã có trong thiết kế [S46]. Warehouse không có kiểu vector [S12]. |
 | Athena | Đổi vai: không còn đọc Silver, mà cho agent chạy SQL chỉ đọc trên bản sao phục vụ. |
 | IAM, KMS, CloudWatch, SNS, Budgets | Vẫn cần cho phần AWS. SNS nhận thêm báo động "không có bản xuất mới". |
 | CDK, GitHub Actions | Vẫn triển khai phần AWS, không lưu khoá AWS. |
 
 Luật thu thập không đổi: tôn trọng `robots.txt`, tối đa 1 request mỗi giây cho mỗi domain. Chưa nguồn nào được duyệt điều khoản.
+
+### 6.1 Agent: human in the loop, interrupt và LangGraph
+
+**Chức năng**
+
+- Agent dừng ở ba điểm để người dùng quyết, rồi chạy tiếp từ chỗ đã dừng.
+- Giữa lúc dừng và lúc trả lời không có tiến trình nào chờ. Trạng thái nằm trong một checkpoint có hạn dùng.
+
+| Điểm dừng | Hỏi gì | Vì sao cần người |
+|---|---|---|
+| Router không chắc | Tìm tin, match CV hay hỏi số liệu? | Đoán sai nhãn thì cả luồng sai |
+| Sau khi trích skill từ CV | Skill này đúng chưa, sửa gì không? | Trích sai thì điểm match sai |
+| Trước khi nới bộ lọc do người dùng đặt | Không đủ tin, có hạ lương tối thiểu không? | Agent không tự đổi điều kiện người dùng đã nói |
+
+Nới bộ lọc do agent tự thêm thì không hỏi.
+
+```text
+router          not sure         -> clarify (pause) -> one of the three labels
+                match a CV       -> extract_skills -> confirm_skills (pause) -> search
+                find jobs        -> search
+                market question  -> SQL template -> verifier
+search          enough jobs      -> check_open -> score (CV only) -> verifier
+                too few, filter added by the agent  -> loosen it -> search
+                too few, filter set by the user     -> approve_relax (pause)
+                still too few after 2 retries       -> answer with the jobs found
+approve_relax   approved         -> search
+                refused          -> answer with the jobs found, filter unchanged
+verifier        passed           -> answer
+                failed twice     -> plain result list
+```
+
+**Tại sao dùng LangGraph**
+
+- Luồng cần dừng, lưu và chạy tiếp. `interrupt()` lưu trạng thái bằng checkpointer và chờ. `Command(resume=...)` với cùng thread ID chạy tiếp [S66].
+- LangGraph không bắt buộc dùng LangChain [S66]. LangChain ở đây chỉ nối model và tool.
+- Bước đi vẫn do code quyết. Model chỉ phân loại, trích skill, viết lại câu tìm, chấm kết quả và viết lời giải thích.
+
+**Dùng như thế nào**
+
+1. Mỗi điểm dừng là một node riêng ở graph ngoài cùng, không nằm trong agent được gọi như tool. Khi resume, node chứa `interrupt` chạy lại từ đầu, và node cha gọi một subgraph cũng chạy lại từ đầu [S66]. Đặt lẫn thì mỗi câu trả lời phải gọi lại LLM.
+2. Agent tìm việc không tự dừng. Nó trả về "cần nới bộ lọc", và orchestrator dừng ở node `approve_relax`.
+3. CV đi vào bằng runtime context, vốn không nằm trong graph state [S68]. Checkpointer lưu cả graph state ở mỗi super-step [S67], nên CV nằm trong state thì sẽ bị lưu.
+4. `extract_skills` đọc CV và chỉ ghi skill đã che vào state. `confirm_skills` là node khác, nên resume không cần CV nữa.
+5. Dự kiến chạy với `durability="exit"`: chỉ ghi checkpoint khi graph kết thúc, lỗi, hoặc dừng để hỏi người [S67]. Đổi lại, tiến trình chết giữa chừng thì chạy lại câu hỏi từ đầu, và điều đó an toàn vì mọi tool chỉ đọc.
+6. `thread_id` ghép từ mã người dùng trong token đăng nhập và mã câu hỏi. Mã người dùng không lấy từ thân request, nên không ai resume được câu hỏi của người khác. Mỗi câu hỏi một thread, vì state của thread cũ giữ lại cờ như "đã hỏi nới bộ lọc".
+7. Câu trả lời mang theo id của điểm dừng. Code so id với điểm dừng đang chờ. Không khớp thì bỏ qua, nên gửi lại cùng câu trả lời không chạy thêm bước nào.
+8. Code so tuổi checkpoint với hạn dùng trước khi resume. Hết hạn thì bắt đầu lại.
+9. Sau resume, `check_open` vẫn chạy trước khi trả lời, vì tin có thể đã đóng trong lúc chờ.
+10. Số bước còn lại nằm trong state. `recursion_limit` của LangGraph tính theo từng lần chạy [S68], nên một mình nó không giới hạn được tổng số bước qua nhiều lần resume.
+
+```python
+# rút gọn từ script đã chạy trên máy với LangGraph 1.2.25, InMemorySaver, dữ liệu giả, không có LLM. Chưa chạy trên Lambda.
+def extract_skills(state: State, runtime: Runtime[Ctx]):
+    return {"skills": [w for w in ("python", "sql") if w in runtime.context.cv_text]}   # thay cho bước gọi model
+
+def confirm_skills(state: State):
+    return {"skills": interrupt({"ask": "skills ok?", "skills": state["skills"]})}
+
+def resume(graph, cfg, interrupt_id, value, now=None, cv=""):
+    snap = graph.get_state(cfg)
+    if interrupt_id not in [i.id for i in snap.interrupts]:
+        return "ignored"
+    now = now or dt.datetime.now(dt.UTC)
+    if now - dt.datetime.fromisoformat(snap.created_at) > PAUSE_TTL:
+        return "expired"
+    return graph.invoke(Command(resume={interrupt_id: value}), cfg, context=Ctx(cv), durability="exit")
+```
+
+| Trong checkpoint | Không có trong checkpoint |
+|---|---|
+| Câu hỏi đã che, nhãn router, bộ lọc, skill đã che, danh sách `job_key`, số bước còn lại | Nội dung CV và số điện thoại (đã kiểm). Tên và email (theo thiết kế, chưa kiểm) |
+
+**Đánh đổi**
+
+- Router hỏi lại trước khi trích skill thì người dùng phải gửi CV lần nữa kèm câu trả lời, vì CV không được giữ lại.
+- Câu hỏi của người dùng cũng có thể chứa dữ liệu cá nhân. Phải che trước khi câu hỏi vào state.
+- Skill của một người vẫn có thể là dữ liệu cá nhân. Luật chưa kiểm.
+- Chỗ lưu checkpoint chưa chọn. Trang checkpointer nêu SQLite, Postgres, MongoDB và Azure Cosmos DB [S67]. Gói cho dịch vụ lưu trữ của AWS: chưa kiểm.
+- Agent có thêm đúng một quyền ghi, là ghi checkpoint. Tool của agent vẫn chỉ đọc.
+
+**Câu hỏi thiết kế**
+
+- *Người dùng không bao giờ trả lời thì sao?* Không có gì chạy và không tốn compute. Checkpoint hết hạn, câu hỏi sau bắt đầu phiên mới.
+- *Hai câu trả lời giống nhau tới cùng lúc?* Cả hai có thể qua phép so id. Các bước chỉ đọc nên không hỏng dữ liệu, chỉ tốn thêm token. Chưa thử.
+- *Sao không tự hạ lương rồi báo lại?* Đó là điều kiện người dùng nói rõ. Kết quả sai điều kiện trông vẫn giống kết quả đúng.
 
 ## 7. Một tin tuyển dụng đi từ đầu đến cuối
 
@@ -643,7 +728,8 @@ Ví dụ với tin 123 của một nguồn, dữ liệu giả.
 8. Bước 9: Copy xuất Parquet. Notebook cấp `export_seq = 1`, ghi document của tin 123, rồi ghi manifest.
 9. Bước 10: export puller chép về S3, trỏ bảng Athena sang `export_seq=1`, đồng bộ documents, gọi sync Knowledge Bases.
 10. Bước 11: analyst mở Power BI và thấy thêm một tin đang mở.
-11. Bước 12: người tìm việc hỏi agent. Agent tìm thấy tin 123 qua vector, và hỏi Athena xác nhận tin còn mở.
+11. Bước 12: người tìm việc gửi CV và hỏi việc lương trên 30 triệu. Agent dừng để xác nhận skill. Tin 123 ghi lương 20 triệu và không tin nào đạt, nên agent dừng lần nữa và hỏi có hạ lương không.
+12. Người dùng đồng ý. Agent tìm thấy tin 123 qua vector, và hỏi Athena xác nhận tin còn mở.
 
 **Ngày 2, nội dung đổi thành B**
 
@@ -766,6 +852,21 @@ Bài kiểm là một script Python dùng DuckDB 2.0.1. Nó viết lại đúng 
 
 Bài kiểm không phủ: Delta, T-SQL, SQL analytics endpoint, xung đột ghi thật giữa hai phiên, rebuild, và bản xuất.
 
+### Đã kiểm bằng LangGraph trên máy
+
+Một script Python, chưa đưa vào repo này, dùng LangGraph 1.2.25, `InMemorySaver`, dữ liệu giả và hàm thay cho LLM. Nó đạt 15 trên 15 phép kiểm:
+
+- Dừng được ở ba điểm. Người dùng sửa được skill. Từ chối nới bộ lọc thì bộ lọc giữ nguyên và không lặp.
+- Resume không trích skill lại và không cần CV.
+- Phiên của người khác, câu trả lời gửi lần hai và điểm dừng hết hạn đều bị từ chối.
+- Trạng thái đã lưu không chứa nội dung CV hay số điện thoại. Phép đối chứng đặt CV vào graph state thì CV bị lưu thật.
+
+Bài kiểm không phủ:
+
+- LLM thật, Lambda, checkpointer bền, tìm kiếm thật, `check_open`, verifier, việc che dữ liệu cá nhân.
+- Rẽ nhánh theo từng nhãn, bộ lọc do agent tự thêm, giới hạn 2 lần tìm lại, số bước còn lại trong state.
+- Agent được gọi như tool hoặc subgraph, mã người dùng lấy từ token, hai câu trả lời cùng lúc.
+
 ### Chưa kiểm
 
 1. Mọi hành vi thật trên Fabric và trên AWS. Chưa lệnh nào chạy ở đó. Tất cả lấy từ tài liệu.
@@ -786,6 +887,8 @@ Bài kiểm không phủ: Delta, T-SQL, SQL analytics endpoint, xung đột ghi 
 16. Nguồn Việt Nam có tải được từ IP của AWS không. Chưa trang tuyển dụng nào được tải.
 17. Luật dữ liệu cá nhân áp thế nào cho dữ liệu lưu ở Singapore và cho CV gửi vào một LLM.
 18. Chất lượng tìm kiếm tiếng Việt của model embedding.
+19. Checkpointer của LangGraph trên Lambda: chỗ lưu, hạn dùng, mã hoá, và thời gian khởi động lạnh.
+20. Việc che tên và liên hệ trong câu hỏi trước khi câu hỏi vào graph state.
 
 ## 11. Lab 1 ngày trên Fabric trial
 
@@ -941,3 +1044,5 @@ Kiểm chứng:
 - S64: LEARN/fabric/data-warehouse/source-control (2026-07-30), có phần preview
 - S65: LEARN/sql/t-sql/language-elements/try-catch-transact-sql và LEARN/sql/t-sql/language-elements/throw-transact-sql (áp dụng cho Warehouse in Microsoft Fabric), LEARN/sql/t-sql/statements/set-xact-abort-transact-sql (không nêu Warehouse, mặc định OFF)
 - S66: https://docs.langchain.com/oss/python/langgraph/interrupts và https://docs.langchain.com/oss/python/langgraph/overview
+- S67: https://docs.langchain.com/oss/python/langgraph/checkpointers
+- S68: https://docs.langchain.com/oss/python/langgraph/graph-api
