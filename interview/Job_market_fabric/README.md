@@ -1,6 +1,6 @@
 # Job Market Data Platform: AWS and Microsoft Fabric (Hybrid Variant)
 
-**Status:** Hybrid draft v0.3 (3 December 2026). Design only, not implemented: no pipeline code, and nothing has run on AWS or Fabric. The Silver MERGE and Gold load rules were checked in DuckDB with fake data; the Delta and T-SQL versions have not run. The agent's three pauses, resume, expiry and saved state were checked in LangGraph on a laptop with fake data and no LLM; sign-in and loosening of agent-added filters were not. Source terms are still to be checked.
+**Status:** Hybrid draft v0.3 (3 December 2026). Design only, not implemented: no pipeline code, and nothing has run on AWS or Fabric. The Silver MERGE and Gold load rules were checked in DuckDB with fake data; the Delta and T-SQL versions have not run. The agent's three pauses, resume, expiry and saved state were checked in LangGraph on a laptop with fake data and no LLM, and the DynamoDB checkpoint rules only against a local mock; sign-in and loosening of agent-added filters were not checked. Source terms are still to be checked.
 
 **Variant:** An alternative to the all-AWS design in [../README.md](../README.md), which stays the cheaper choice at an estimated 19 to 24 USD a month. Why not stay on AWS: this variant costs more; it moves Bronze to Gold to Fabric, keeps the same rules, and gives analysts Power BI.
 
@@ -45,8 +45,8 @@ The diagram shows the approach. The detailed diagram, with 12 numbered steps, is
 - **Agentic retrieval.** Designed query rewriting, hybrid search merged by reciprocal rank fusion, and graded results with at most two corrective retries.
 - **Grounding.** Numbers come from predefined SQL templates and the CV match score from code. A verifier checks cited postings and digits by code, redoes once, then falls back to a plain result list.
 - **Human in the loop.** The flow pauses for the user at three points: to clarify a question, to confirm extracted CV skills, and to approve loosening a filter the user set. A filter the agent added itself is loosened without asking.
-- **Interrupt and resume.** Each pause is its own step, so a resume replays only that step and does not extract the skills again. The reply must match the pause it answers, come from the same signed-in user and arrive before the pause expires. A reply sent again after the first one is processed changes nothing.
-- **Saved state.** A checkpoint holds the masked question, masked skills, filters and job keys. CV text is passed beside the saved state, not in it, because LangGraph saves the whole state. If the router has to clarify first, the CV is sent again with the reply. The checkpoint store is not chosen.
+- **Interrupt and resume.** Each pause is its own step, so a resume replays only that step and does not extract the skills again. The reply must match the pause it answers, come from the same signed-in user and arrive before the pause expires. Each reply first takes a claim with a lease, by a conditional write, and only then reads the saved state. So two replies cannot resume the same pause, and a stale reply runs nothing and gets the current question or result back.
+- **Saved state.** A checkpoint holds the masked question, masked skills, filters and job keys. CV text is passed beside the saved state, not in it, because LangGraph saves the whole state. If the router has to clarify first, the CV is sent again with the reply. Checkpoints are planned in one DynamoDB table: written only when the flow pauses, fails or finishes, valid for 30 minutes, and deleted once the answer is sent.
 - The agent would read a serving copy of Gold on S3 through Athena and search job documents in Bedrock Knowledge Bases on S3 Vectors, so it could keep answering while the Fabric capacity is paused and rejects queries.
 - The Guardrails tier that supports Vietnamese uses cross-Region inference, and the data law is not checked, so only own or fake CVs would be used.
 
@@ -60,7 +60,7 @@ The diagram shows the approach. The detailed diagram, with 12 numbered steps, is
 
 ## Technologies
 
-- **Designed on AWS:** S3, Lambda, Step Functions, EventBridge Scheduler, Athena, Bedrock (models, Knowledge Bases, Guardrails), S3 Vectors, IAM, KMS, Secrets Manager, CloudWatch, CDK
+- **Designed on AWS:** S3, Lambda, Step Functions, EventBridge Scheduler, Athena, DynamoDB, Bedrock (models, Knowledge Bases, Guardrails), S3 Vectors, IAM, KMS, Secrets Manager, CloudWatch, CDK
 - **Planned for the agent:** LangGraph (state graph, interrupts, checkpoints), LangChain (model and tool integrations)
 - **Designed on Microsoft Fabric:** OneLake shortcuts, Lakehouse, Delta Lake, Spark notebooks, Warehouse, SQL analytics endpoint, pipelines, Direct Lake, Power BI, OneLake security, fabric-cicd
 - **Languages:** Python, SQL, T-SQL

@@ -2,11 +2,11 @@
 
 Tài liệu thiết kế, bản lai v0.3, ngày 2026-12-03. Tài liệu giải thích phần nào của thiết kế AWS được chuyển sang Microsoft Fabric, vì sao, dùng thế nào, và mất gì.
 
-**Trạng thái:** đây là thiết kế. Chưa có code pipeline. Chưa có gì chạy trên AWS hay Fabric. Các quy tắc MERGE của Silver và nạp Gold đã được kiểm bằng DuckDB với dữ liệu giả. Bản Delta và bản T-SQL chưa chạy. Ba điểm dừng, resume, hạn dùng và trạng thái đã lưu của agent đã được kiểm bằng LangGraph trên máy cá nhân, với dữ liệu giả và không có LLM. Đăng nhập và việc nới bộ lọc do agent tự thêm thì chưa kiểm. Chưa nguồn tin nào được duyệt điều khoản.
+**Trạng thái:** đây là thiết kế. Chưa có code pipeline. Chưa có gì chạy trên AWS hay Fabric. Các quy tắc MERGE của Silver và nạp Gold đã được kiểm bằng DuckDB với dữ liệu giả. Bản Delta và bản T-SQL chưa chạy. Ba điểm dừng, resume, hạn dùng và trạng thái đã lưu của agent đã được kiểm bằng LangGraph trên máy cá nhân, với dữ liệu giả và không có LLM. Quy tắc lưu checkpoint trên DynamoDB mới kiểm bằng bản giả lập. Đăng nhập và việc nới bộ lọc do agent tự thêm thì chưa kiểm. Chưa nguồn tin nào được duyệt điều khoản.
 
 Đây là một biến thể. Thiết kế AWS thuần vẫn là lựa chọn rẻ hơn, ước tính 19 đến 24 USD mỗi tháng. Biến thể này đắt hơn. Nó chuyển Bronze tới Gold sang Fabric, giữ nguyên các quy tắc, và cho analyst dùng Power BI.
 
-Ký hiệu: `[S12]` trỏ tới trang ở mục 12. "chưa kiểm" là chưa mở được trang nào nói rõ điều đó, hoặc chưa chạy thử. Mọi đoạn code đều ghi "mẫu, chưa chạy", trừ đoạn LangGraph ở mục 6.1.
+Ký hiệu: `[S12]` trỏ tới trang ở mục 12. "chưa kiểm" là chưa mở được trang nào nói rõ điều đó, hoặc chưa chạy thử. Mọi đoạn code đều ghi "mẫu, chưa chạy", trừ hai đoạn Python ở mục 6.1.
 
 ## 1. Dự án làm gì
 
@@ -28,7 +28,7 @@ Hình có 12 bước đánh số. Mục 7 đi theo đúng 12 bước này.
 | 2 | Step Functions chạy crawl | AWS |
 | 3 | Lambda crawler tải trang và API | AWS |
 | 4 | Crawler lưu raw vào S3, ghi manifest sau cùng | AWS |
-| 5 | Fabric pipeline chạy theo lịch mỗi ngày, gọi bước 6 tới 9 theo thứ tự | Fabric |
+| 5 | Fabric pipeline chạy theo lịch mỗi ngày, gọi bước 6 tới 9 theo thứ tự, rồi so chỉ số | Fabric |
 | 6 | Notebook Bronze đọc các raw run có manifest qua S3 shortcut, MERGE vào Bronze | Fabric |
 | 7 | Notebook Silver làm sạch, che dữ liệu cá nhân, SCD2 MERGE, kiểm tra, rồi ghi ledger | Fabric |
 | 8 | Refresh SQL analytics endpoint, rồi Warehouse nạp Gold trong một transaction có so số dòng | Fabric |
@@ -57,6 +57,7 @@ Hình có 12 bước đánh số. Mục 7 đi theo đúng 12 bước này.
 | Quyền người đọc | Lake Formation | OneLake security cho Silver, quyền SQL cho Gold | thay |
 | Phục vụ analyst | SQL trên Redshift, Lambda gửi báo cáo | Direct Lake semantic model, Power BI. Fabric data agent là tuỳ chọn | thay |
 | Agent cho người tìm việc | Lambda, Bedrock, Guardrails | Như cũ, thêm điểm dừng hỏi người dùng và checkpoint (mục 6.1) | giữ và thêm |
+| Checkpoint của agent | Không có | Một bảng DynamoDB (mục 6.1) | mới |
 | Vector index | Bedrock Knowledge Bases trên S3 Vectors | Như cũ | giữ |
 | SQL của agent | Redshift Gold | Athena trên bản sao phục vụ (serving copy) ở S3 | đổi nguồn |
 | Job documents | Glue ETL ghi ra S3 | Notebook ghi từ Silver, export puller đồng bộ về S3 | thay |
@@ -228,7 +229,7 @@ Vì sao dòng `open` khớp theo `valid_from`: nếu cùng một run được ME
 
 **Chức năng**
 
-- Gold là các bảng phân tích không có cột dữ liệu cá nhân: `gold.fact_job_posting`, các dimension, và `gold.load_ledger`.
+- Gold là các bảng phân tích không có cột dữ liệu cá nhân: `gold.fact_job_posting`, `gold.dim_date` và `gold.load_ledger`.
 - Fact giữ trạng thái hiện tại của mỗi `job_key`. Mỗi lần nạp chỉ MERGE các tin mà run đó chạm tới.
 
 **Tại sao dùng**
@@ -260,7 +261,21 @@ ORDER BY l.run_ts;
 ```
 
 ```sql
--- mẫu, chưa chạy trên Warehouse. Bản DuckDB của đúng logic này đã chạy (mục 10).
+-- mẫu, chưa chạy: DDL của Gold, chạy lại được ở mỗi lần triển khai (mục 5.8)
+IF SCHEMA_ID('gold') IS NULL EXEC('CREATE SCHEMA gold');
+IF OBJECT_ID('gold.fact_job_posting') IS NULL CREATE TABLE gold.fact_job_posting (
+  job_key varchar(64) NOT NULL, title varchar(8000), city varchar(8000),   -- bằng độ dài ở endpoint [S56]
+  salary_min bigint, salary_max bigint,
+  first_seen datetime2(6) NOT NULL, first_seen_date date NOT NULL,
+  is_open int NOT NULL);                          -- 1 hoặc 0, để DAX và SQL cùng viết is_open = 1
+IF OBJECT_ID('gold.dim_date') IS NULL CREATE TABLE gold.dim_date (   -- nạp một lần, mỗi ngày đúng một dòng, 2026-01-01 tới 2035-12-31
+  [date] date NOT NULL, [year] int NOT NULL, [month] int NOT NULL, month_name varchar(20) NOT NULL);
+IF OBJECT_ID('gold.load_ledger') IS NULL CREATE TABLE gold.load_ledger (
+  run_id varchar(64) NOT NULL, rows_loaded bigint NOT NULL, run_ts datetime2(6) NOT NULL);
+```
+
+```sql
+-- mẫu, chưa chạy trên Warehouse. Bản DuckDB của logic này đã chạy (mục 10), trừ cột first_seen_date. Ở đó is_open là BOOLEAN, không phải int.
 CREATE PROCEDURE gold.load_run
   @run_id varchar(64), @run_ts datetime2(6), @expected_rows bigint
 AS
@@ -293,12 +308,12 @@ BEGIN
   WHEN MATCHED THEN UPDATE SET
        t.title = s.title, t.city = s.city,
        t.salary_min = s.salary_min, t.salary_max = s.salary_max,
-       t.first_seen = s.first_seen,
+       t.first_seen = s.first_seen, t.first_seen_date = CAST(s.first_seen AS date),
        t.is_open = CASE WHEN s.closed_at IS NULL THEN 1 ELSE 0 END
   WHEN NOT MATCHED THEN
-       INSERT (job_key, title, city, salary_min, salary_max, first_seen, is_open)
+       INSERT (job_key, title, city, salary_min, salary_max, first_seen, first_seen_date, is_open)
        VALUES (s.job_key, s.title, s.city, s.salary_min, s.salary_max, s.first_seen,
-               CASE WHEN s.closed_at IS NULL THEN 1 ELSE 0 END);
+               CAST(s.first_seen AS date), CASE WHEN s.closed_at IS NULL THEN 1 ELSE 0 END);
 
   MERGE gold.load_ledger AS l                    -- MERGE theo run_id, không INSERT trần
   USING (SELECT @run_id AS run_id) AS s ON l.run_id = s.run_id
@@ -333,7 +348,7 @@ END;
 
 **Chức năng**
 
-- Pipeline `pl_daily_etl` chạy mỗi ngày một lần: Bronze, Silver, refresh endpoint, Gold, rồi xuất bản phục vụ.
+- Pipeline `pl_daily_etl` chạy mỗi ngày một lần: Bronze, Silver, refresh endpoint, Gold, xuất bản phục vụ, rồi so chỉ số.
 - Step Functions vẫn điều phối crawl. Hai bên không gọi nhau. Chúng nối với nhau bằng manifest trên S3.
 
 **Tại sao dùng**
@@ -369,6 +384,7 @@ tham số: rebuild_source = ''
      c. Stored procedure gold.load_run lần hai. Lỗi nữa thì pipeline dừng, run vẫn ở trạng thái chờ
 6. Copy: query trên Warehouse  ->  Files/export/_incoming/<pipeline RunId>/*.parquet
 7. Notebook nb_export                      cấp export_seq, ghi job documents, liệt kê file, ghi manifest sau cùng
+8. Notebook nb_metric_check                refresh model, so DAX với SQL trên đúng export_seq (mục 5.5)
 ```
 
 - **Trạng thái của refresh.** Activity refresh ghi Success, NotRun hoặc Failure trong Output, và trang dặn không nhầm với trạng thái của activity [S19]. Vì vậy pipeline đọc Output và tự báo lỗi bằng If Condition và Fail activity [S59].
@@ -425,7 +441,7 @@ tham số: rebuild_source = ''
 
 **Dùng như thế nào**
 
-1. Tạo semantic model kiểu Direct Lake on SQL trên `wh_gold`.
+1. Tạo semantic model `sm_job_market` kiểu Direct Lake on SQL trên `wh_gold`. Nội dung của model ở phần dưới.
 2. Lý do chọn on SQL: quyền đọc Gold được cấp bằng `GRANT` của T-SQL, và on SQL kiểm quyền qua SQL endpoint [S21]. OneLake security không phủ Warehouse.
 3. Tài liệu ghi Direct Lake on OneLake là lựa chọn được khuyên cho model mới [S22]. Thiết kế đi ngược lời khuyên này một cách có chủ ý, vì lý do ở bước 2.
 4. Không đặt RLS bằng T-SQL trên Gold. Có RLS thì Direct Lake on SQL rơi về DirectQuery [S21], [S22].
@@ -439,10 +455,27 @@ tham số: rebuild_source = ''
 GRANT SELECT ON SCHEMA::gold TO [jm-analysts];
 ```
 
-```dax
-// mẫu, chưa chạy: measure số tin đang mở
-Open postings = CALCULATE(COUNTROWS(fact_job_posting), fact_job_posting[is_open] = TRUE())
-```
+**Semantic model `sm_job_market`**
+
+- **Nằm ở đâu.** Một item trong workspace, giữa `wh_gold` và báo cáo Power BI. Workspace dev và prod mỗi nơi một bản. Model giữ bảng, quan hệ và measure. Dữ liệu vẫn là file Delta của Warehouse.
+- **Bảng.** `fact_job_posting`, một dòng cho mỗi `job_key`, trạng thái hiện tại. `dim_date`, một dòng cho mỗi ngày, được đánh dấu là date table.
+- **Quan hệ.** `fact_job_posting[first_seen_date]` nhiều sang một `dim_date[date]`, lọc một chiều. Hai cột phải cùng kiểu, và cột phía một không được trùng, nếu trùng thì truy vấn lỗi [S21].
+- **Vì sao có cột `first_seen_date`.** Trang Direct Lake nêu giới hạn của auto date/time, là cách nối bằng riêng phần ngày của cột datetime, và ghi rằng tự đánh dấu date table rồi nối bằng cột date thì được hỗ trợ [S21]. Cột được tính sẵn ở Gold.
+- **Thành phố** là cột của fact. Tách `dim_city` khi thành phố có thêm thuộc tính riêng.
+
+Bảng chỉ số chung. DAX phục vụ analyst, SQL template phục vụ agent trên bản sao S3. Hai bên phải cùng định nghĩa.
+
+| Chỉ số | Định nghĩa | DAX | SQL template |
+|---|---|---|---|
+| Open postings | Tin đang mở | `CALCULATE(COUNTROWS(fact_job_posting), fact_job_posting[is_open] = 1)` | `SELECT COUNT(*) FROM fact_job_posting WHERE is_open = 1` |
+| New postings | Tin thấy lần đầu trong kỳ, kể cả tin đã đóng | `CALCULATE(COUNTROWS(fact_job_posting), DATESBETWEEN(dim_date[date], from, to))` | `SELECT COUNT(*) FROM fact_job_posting WHERE first_seen_date BETWEEN :from AND :to` |
+| Open with salary | Tin đang mở có lương tối thiểu | `CALCULATE([Open postings], NOT ISBLANK(fact_job_posting[salary_min]))` | `SELECT COUNT(salary_min) FROM fact_job_posting WHERE is_open = 1` |
+| Salary disclosure rate | Open with salary chia Open postings | `DIVIDE([Open with salary] + 0, [Open postings])` | `SELECT CAST(COUNT(salary_min) AS double) / NULLIF(COUNT(*), 0) FROM fact_job_posting WHERE is_open = 1` |
+| Average minimum salary | Trung bình lương tối thiểu của tin đang mở có lương | `CALCULATE(AVERAGE(fact_job_posting[salary_min]), fact_job_posting[is_open] = 1)` | `SELECT AVG(CAST(salary_min AS double)) FROM fact_job_posting WHERE is_open = 1` |
+
+- **So mỗi ngày.** `nb_metric_check` refresh model trước, vì `evaluate_dax` không tự refresh model [S70]. Sau đó nó chạy năm measure bằng `evaluate_dax` và năm SQL trên Parquet của `export_seq` vừa xuất. Kỳ của New postings là 30 ngày trước ngày xuất. `evaluate_dax` cần XMLA read-only được bật [S70].
+- **Khi lệch.** Sai số cho phép là 1e-6, và giá trị trống của DAX tính là 0 với ba chỉ số đếm. Lệch thì thử lại sau vài phút, vì Delta log của Warehouse có thể trễ [S43]. Vẫn lệch thì notebook báo lỗi, và email của lịch pipeline gửi đi [S7]. Bản xuất không bị chặn: lệch thường do định nghĩa hoặc độ trễ, nhưng cũng có thể do bước Copy sai, nên người phải xem.
+- **Model trỏ nhầm workspace** cũng lộ ra ở bước này, khi dữ liệu dev khác dữ liệu prod.
 
 **Đánh đổi**
 
@@ -450,9 +483,14 @@ Open postings = CALCULATE(COUNTROWS(fact_job_posting), fact_job_posting[is_open]
 - Warehouse công bố Delta log sau khi commit bằng một tiến trình nền [S43], nên model có thể thấy dữ liệu trễ. Độ trễ: chưa kiểm.
 - F2 giới hạn Direct Lake ở 300 triệu dòng mỗi bảng và 10 GB mỗi model [S21]. Dự án này nhỏ hơn nhiều.
 - Tốn thêm giấy phép theo đầu người. Giá Power BI Pro: chưa kiểm.
+- Chỉ số vẫn viết hai lần, một bản DAX và một bản SQL. Bảng chung và phép so mỗi ngày phát hiện lệch, không ngăn được lệch. Phép so không chạy theo từng bộ lọc, trừ kỳ 30 ngày của New postings. Ngày nằm ngoài `dim_date` bị mất ở DAX mà không mất ở SQL.
+- Fact mẫu chưa có skill, nên model chưa trả lời được câu hỏi theo skill, và phần khớp skill chính xác của agent chưa có bảng nguồn. Cần một bảng cầu tin và skill, nạp trong cùng transaction. Chưa thiết kế.
+- Lương chưa chuẩn hoá tiền tệ và kỳ trả trong mẫu này. Trước khi đó, chỉ số lương chỉ đúng nếu mọi tin cùng đơn vị.
+- `first_seen_date` theo múi giờ của `fetched_at`. Múi giờ: chưa chốt.
 
 **Câu hỏi thiết kế**
 
+- *Semantic model nằm ở đâu và ai dùng?* Giữa Warehouse Gold và Power BI, trong workspace Fabric. Chỉ analyst dùng. Agent chạy trên AWS và đọc bản sao S3, vì model ngừng theo capacity.
 - *Direct Lake khác Import và DirectQuery thế nào?* Import chép dữ liệu vào model. DirectQuery gửi SQL xuống nguồn. Direct Lake nạp cột từ file Delta vào bộ nhớ khi cần, nên không có bước refresh dữ liệu.
 - *Sao không dùng Fabric data agent cho người tìm việc?* Nó không nhận tiếng Việt, không đọc file CV, và trả tối đa 25 dòng. Nó chỉ hợp cho analyst hỏi số liệu bằng tiếng Anh.
 
@@ -530,13 +568,13 @@ Agent cần SQL chỉ đọc và một vector index. Gold đã chuyển sang Fab
 3. Notebook ghi job documents từ bảng Silver Delta: một dòng JSON cho mỗi tin đang mở, gồm `job_key`, `content_hash` và nội dung đã che. Văn bản dài không đi qua endpoint.
 4. Notebook liệt kê file, đếm dòng từng file, rồi ghi manifest sau cùng. Manifest đã tồn tại thì không ghi đè.
 5. Vì sao không dùng `run_id` cuối làm tên: rebuild hoặc xuất lại làm nội dung đổi mà `run_id` cuối không đổi, và `run_id` không có thứ tự. Puller cần một thứ tự tăng.
-6. Ngày không có run nào chờ, pipeline vẫn xuất. Bản xuất mới có cùng nội dung và một `export_seq` mới. Nhờ vậy báo động ở bước 12 chỉ kêu khi pipeline không xong.
+6. Ngày không có run nào chờ, pipeline vẫn xuất. Bản xuất mới có cùng nội dung và một `export_seq` mới. Nhờ vậy báo động ở bước 12 chỉ kêu khi bản xuất không ra.
 7. Bật IAM outbound identity federation cho AWS account. `GetWebIdentityToken` chỉ có ở STS endpoint theo Region, không có ở endpoint global [S30], [S63].
 8. Cấp cho app Entra của puller quyền đọc Lakehouse và một OneLake role chỉ gồm thư mục `Files/export` [S24]. Quyền tối thiểu: chưa chạy.
 9. EventBridge Scheduler gọi export puller trong khung giờ capacity bật. Puller chọn manifest có `export_seq` lớn nhất chưa có ở S3.
 10. Puller chép file về `s3://<serving>/export_seq=<n>/`, so số dòng với manifest, rồi ghi manifest của S3 sau cùng.
 11. Puller trỏ bảng Athena sang thư mục mới bằng một lệnh Glue `UpdateTable` [S45]. Nó ghi mỗi tin thành một object theo `job_key`, xoá tin đã đóng, rồi gọi sync của Knowledge Bases, vốn là incremental [S47].
-12. CloudWatch báo động nếu tới giờ hẹn mà chưa có bản xuất mới. Một báo động này phủ mọi lỗi phía Fabric, kể cả capacity đang pause.
+12. CloudWatch báo động nếu tới giờ hẹn mà chưa có bản xuất mới. Một báo động này phủ mọi lỗi phía Fabric làm bản xuất không ra, kể cả capacity đang pause. Nó không phủ `nb_metric_check`, vì bước đó chạy sau khi xuất (mục 5.5).
 
 ```python
 # mẫu, chưa chạy: export puller lấy token không cần secret
@@ -582,10 +620,14 @@ base = f"https://onelake.dfs.fabric.microsoft.com/{WORKSPACE}/lh_jobmarket.lakeh
 **Dùng như thế nào**
 
 1. Nối workspace dev với repo GitHub bằng Git integration. GitHub bản cloud được hỗ trợ [S35].
-2. Variable library giữ giá trị theo môi trường: URL bucket, RoleARN, id Lakehouse, giờ chạy. Pipeline, shortcut và notebook đọc được nó [S37].
+2. Variable library giữ giá trị theo môi trường: URL bucket, RoleARN, id Lakehouse, giờ chạy. Pipeline, shortcut và notebook đọc được nó [S37]. Semantic model không nằm trong danh sách này, nên nó được trỏ lại ở bước 6.
 3. Khi merge vào `main`, GitHub Actions đăng nhập Azure bằng OIDC [S32], rồi chạy fabric-cicd để triển khai sang workspace prod.
 4. DDL của bảng Delta nằm trong notebook, dạng `CREATE TABLE IF NOT EXISTS`. Git chỉ theo dõi metadata của Lakehouse và shortcut [S34].
 5. Capacity, workspace và connection tạo tay một lần. Terraform cho Fabric: chưa kiểm chữ GA.
+6. Semantic model trỏ lại bằng `find_replace` trong một file tham số riêng, `parameter.model.yml`: SQL endpoint và id của `wh_gold` dev được thay bằng của prod. Biến `$items.Warehouse.wh_gold.$sqlendpoint` và `$items.Warehouse.wh_gold.$id` lấy giá trị ở workspace đích [S69].
+7. Triển khai hai lượt. Lượt một gồm Warehouse và các item mà model cần. Rồi GitHub Actions chạy script DDL của Gold trên Warehouse. Lượt hai gồm semantic model, báo cáo và pipeline hằng ngày, kèm lại Warehouse vì biến `$items` chỉ nhận loại item nằm trong phạm vi triển khai [S69].
+8. Vì sao hai lượt: mặc định fabric-cicd chỉ tạo vỏ Warehouse (shell only), không tạo bảng. Muốn đưa cả định nghĩa thì phải bật feature flag và có SQL project [S69]. Thiết kế dùng mặc định và chạy DDL riêng.
+9. Vì sao file tham số chỉ dùng ở lượt hai: bộ lọc `item_type` phải nằm trong phạm vi triển khai, và file không hợp lệ thì triển khai không chạy [S69].
 
 ```python
 # mẫu, chưa chạy: bước deploy trong GitHub Actions, theo tutorial [S33]
@@ -595,22 +637,40 @@ target = FabricWorkspace(
     workspace_id=PROD_WORKSPACE_ID,
     environment="PROD",
     repository_directory="fabric",
-    item_type_in_scope=["Notebook", "DataPipeline", "Lakehouse", "VariableLibrary"],
+    item_type_in_scope=SCOPE,
 )
 publish_all_items(target)
+# lượt 1: SCOPE = ["VariableLibrary", "Warehouse", "Lakehouse", "Notebook"], rồi chạy DDL của Gold
+# lượt 2: SCOPE = ["Warehouse", "SemanticModel", "Report", "DataPipeline"],
+#         thêm đối số parameter_file_path="parameter.model.yml"
 ```
+
+```yaml
+# mẫu, chưa chạy: parameter.model.yml, trỏ semantic model sang wh_gold của workspace đích [S69]
+find_replace:
+  - find_value: "<SQL endpoint của wh_gold ở dev>"
+    replace_value:
+      PROD: "$items.Warehouse.wh_gold.$sqlendpoint"
+    item_type: "SemanticModel"
+  - find_value: "<id của wh_gold ở dev>"
+    replace_value:
+      PROD: "$items.Warehouse.wh_gold.$id"
+    item_type: "SemanticModel"
+```
+
+- **Không dùng `semantic_model_binding`.** Khoá này nối model vào một connection sau khi triển khai [S69]. Thiết kế giữ SSO để `GRANT` được xét theo từng analyst. Một connection fixed identity sẽ làm mất điều đó. Đây là suy luận, chưa chạy.
 
 **Đánh đổi**
 
 - Hai công cụ triển khai cho hai cloud. Nhãn "all infrastructure as code" của thiết kế AWS không còn đúng cho phần Fabric.
-- Semantic model trong Git còn preview [S35]. Trang source control của Warehouse cũng có phần ghi preview [S64].
+- Semantic model trong Git còn preview [S35]. fabric-cicd có loại item `SemanticModel`, `Report` và `Warehouse` [S69]. Trang source control của Warehouse cũng có phần ghi preview [S64].
 - Dữ liệu bảng không đi theo triển khai. Đổi schema sẽ phải có notebook migration riêng.
 - fabric-cicd đăng nhập bằng OIDC từ GitHub Actions: chưa chạy.
 
 **Câu hỏi thiết kế**
 
 - *Git integration và deployment pipelines khác nhau thế nào?* Git integration đồng bộ một workspace với một nhánh Git. Deployment pipelines đẩy nội dung giữa các stage. Thiết kế dùng Git cho dev và fabric-cicd để đẩy sang prod.
-- *Giá trị khác nhau giữa dev và prod để ở đâu?* Ở variable library, mỗi stage một bộ giá trị. Pipeline và shortcut đọc biến, nên không sửa code khi đổi môi trường.
+- *Giá trị khác nhau giữa dev và prod để ở đâu?* Ở variable library, mỗi stage một bộ giá trị. Ngoại lệ là semantic model, dùng `parameter.model.yml`. Pipeline và shortcut đọc biến, nên không sửa code khi đổi môi trường.
 
 ## 6. Các phần giữ lại trên AWS và lý do
 
@@ -669,12 +729,13 @@ verifier        passed           -> answer
 2. Agent tìm việc không tự dừng. Nó trả về "cần nới bộ lọc", và orchestrator dừng ở node `approve_relax`.
 3. CV đi vào bằng runtime context, vốn không nằm trong graph state [S68]. Checkpointer lưu cả graph state ở mỗi super-step [S67], nên CV nằm trong state thì sẽ bị lưu.
 4. `extract_skills` đọc CV và chỉ ghi skill đã che vào state. `confirm_skills` là node khác, nên resume không cần CV nữa.
-5. Dự kiến chạy với `durability="exit"`: chỉ ghi checkpoint khi graph kết thúc, lỗi, hoặc dừng để hỏi người [S67]. Đổi lại, tiến trình chết giữa chừng thì chạy lại câu hỏi từ đầu, và điều đó an toàn vì mọi tool chỉ đọc.
+5. Dự kiến chạy với `durability="exit"`: chỉ ghi checkpoint khi graph kết thúc, lỗi, hoặc dừng để hỏi người [S67]. Trong bài kiểm, một điểm dừng ghi 4 dòng, còn chế độ mặc định ghi 24 dòng. Đổi lại, tiến trình chết giữa chừng thì chạy lại từ điểm dừng gần nhất, hoặc từ đầu nếu chưa có điểm dừng nào. Điều đó an toàn vì mọi tool chỉ đọc.
 6. `thread_id` ghép từ mã người dùng trong token đăng nhập và mã câu hỏi. Mã người dùng không lấy từ thân request, nên không ai resume được câu hỏi của người khác. Mỗi câu hỏi một thread, vì state của thread cũ giữ lại cờ như "đã hỏi nới bộ lọc".
-7. Câu trả lời mang theo id của điểm dừng. Code so id với điểm dừng đang chờ. Không khớp thì bỏ qua, nên gửi lại cùng câu trả lời không chạy thêm bước nào.
-8. Code so tuổi checkpoint với hạn dùng trước khi resume. Hết hạn thì bắt đầu lại.
+7. Câu trả lời mang theo id của điểm dừng. Code giữ chỗ trước bằng một lệnh ghi có điều kiện, rồi mới đọc state và so id với điểm dừng đang chờ. Không khớp thì không chạy bước nào, và trả lại câu hỏi đang chờ hoặc kết quả đã lưu.
+8. Code so tuổi checkpoint với hạn 30 phút trước khi resume. Hết hạn thì bắt đầu lại. Không dựa vào TTL, vì DynamoDB xoá dòng hết hạn "within a few days" [S72].
 9. Sau resume, `check_open` vẫn chạy trước khi trả lời, vì tin có thể đã đóng trong lúc chờ.
 10. Số bước còn lại nằm trong state. `recursion_limit` của LangGraph tính theo từng lần chạy [S68], nên một mình nó không giới hạn được tổng số bước qua nhiều lần resume.
+11. Trả lời xong thì gọi `delete_thread` ngay, không chờ TTL.
 
 ```python
 # rút gọn từ script đã chạy trên máy với LangGraph 1.2.25, InMemorySaver, dữ liệu giả, không có LLM. Chưa chạy trên Lambda.
@@ -694,22 +755,69 @@ def resume(graph, cfg, interrupt_id, value, now=None, cv=""):
     return graph.invoke(Command(resume={interrupt_id: value}), cfg, context=Ctx(cv), durability="exit")
 ```
 
+**Lưu checkpoint ở đâu và thế nào**
+
+| Quyết định | Chọn | Vì sao không chọn cách khác |
+|---|---|---|
+| Chỗ lưu | Một bảng DynamoDB, qua `DynamoDBSaver` của `langgraph-checkpoint-aws` [S71] | Bedrock AgentCore Memory bắt buộc thêm `actor_id` [S71]. Postgres thì phải nuôi một database để giữ vài KB |
+| Ghi lúc nào | `durability="exit"` | Ghi mỗi bước lưu nhiều dữ liệu người dùng hơn, mà mọi tool chỉ đọc nên không cần phục hồi giữa chừng |
+| Hai câu trả lời cùng lúc | Ghi có điều kiện kèm thời hạn giữ chỗ | Nếu chỉ so id thì cả hai cùng qua, và agent chạy hai lần |
+| Giữ bao lâu | 30 phút | Skill có thể là dữ liệu cá nhân và luật chưa kiểm, nên giữ ngắn |
+
+- **Thứ tự.** Giữ chỗ trước rồi mới đọc state. Đọc trước thì một câu trả lời cũ có thể đọc state, chờ hết hạn, rồi resume trên state đã cũ.
+- **Thời hạn giữ chỗ (lease)** bằng timeout của Lambda cộng một khoảng cho lệch đồng hồ. Khi hết hạn thì tiến trình giữ chỗ đã dừng, nên một lần thử lại được nhận chỗ. Không có hạn thì một Lambda chết sau khi giữ chỗ sẽ khoá luôn câu trả lời. `delete_thread` không xoá dòng giữ chỗ; dòng đó chỉ có mã và hạn, và chờ TTL xoá.
+- **Lambda chết sau khi ghi kết quả mà chưa gửi.** Người dùng gửi lại thì nhận kết quả đã lưu, nên kết quả nằm trong state cho tới khi `delete_thread`.
+- **Một lần dừng** (đo trên bản giả lập) ghi 4 dòng, mọi dòng có `ttl`: một con trỏ, một dòng state, một dòng câu hỏi đang chờ, một dòng ghi bước nào đang chờ. Không cần đẩy sang S3, vì mức đẩy là trên 350 KB [S71].
+- **Quyền.** Về DynamoDB, role của agent chỉ được đọc và ghi trên đúng bảng này. Bảng mã hoá bằng KMS và tắt sao lưu theo thời điểm, để dữ liệu đã xoá không còn trong bản sao lưu.
+- **`thread_id`** dùng mã ẩn danh trong token, không dùng email.
+
+```python
+# rút gọn từ script đã chạy trên máy với langgraph-checkpoint-aws 1.3.0 và moto. Chưa chạy trên AWS.
+def claim(ddb, thread_id, interrupt_id, now):
+    try:
+        ddb.put_item(
+            TableName=TABLE,
+            Item={
+                "PK": {"S": f"REPLY_{thread_id}"},
+                "SK": {"S": interrupt_id},
+                "lease_until": {"N": str(now + LEASE)},
+                "ttl": {"N": str(now + TTL)},
+            },
+            ConditionExpression="attribute_not_exists(PK) OR lease_until < :now",
+            ExpressionAttributeValues={":now": {"N": str(now)}},
+        )
+    except ddb.exceptions.ConditionalCheckFailedException:
+        return False
+    return True
+
+def reply(ddb, user_id, question_id, interrupt_id, value, now):
+    cfg, g = t.config(user_id, question_id), graph()
+    if not claim(ddb, f"{user_id}:{question_id}", interrupt_id, now):
+        return "busy"
+    out = t.resume(g, cfg, interrupt_id, value)
+    if out != "ignored":
+        return out
+    snap = g.get_state(cfg)
+    return snap.interrupts[0].value if snap.interrupts else snap.values or "gone"
+```
+
 | Trong checkpoint | Không có trong checkpoint |
 |---|---|
-| Câu hỏi đã che, nhãn router, bộ lọc, skill đã che, danh sách `job_key`, số bước còn lại | Nội dung CV và số điện thoại (đã kiểm). Tên và email (theo thiết kế, chưa kiểm) |
+| Câu hỏi đã che, nhãn router, bộ lọc, skill đã che, danh sách `job_key`, số bước còn lại, kết quả cho tới khi gửi xong | Nội dung CV và số điện thoại (đã kiểm). Tên và email (theo thiết kế, chưa kiểm) |
 
 **Đánh đổi**
 
 - Router hỏi lại trước khi trích skill thì người dùng phải gửi CV lần nữa kèm câu trả lời, vì CV không được giữ lại.
 - Câu hỏi của người dùng cũng có thể chứa dữ liệu cá nhân. Phải che trước khi câu hỏi vào state.
 - Skill của một người vẫn có thể là dữ liệu cá nhân. Luật chưa kiểm.
-- Chỗ lưu checkpoint chưa chọn. Trang checkpointer nêu SQLite, Postgres, MongoDB và Azure Cosmos DB [S67]. Gói cho dịch vụ lưu trữ của AWS: chưa kiểm.
-- Agent có thêm đúng một quyền ghi, là ghi checkpoint. Tool của agent vẫn chỉ đọc.
+- Người trả lời sau 30 phút phải bắt đầu lại.
+- Thêm một bảng và một quy tắc giữ chỗ phải kiểm.
+- Agent có thêm đúng một quyền ghi, là ghi bảng checkpoint, gồm cả dòng giữ chỗ. Tool của agent vẫn chỉ đọc.
 
 **Câu hỏi thiết kế**
 
 - *Người dùng không bao giờ trả lời thì sao?* Không có gì chạy và không tốn compute. Checkpoint hết hạn, câu hỏi sau bắt đầu phiên mới.
-- *Hai câu trả lời giống nhau tới cùng lúc?* Cả hai có thể qua phép so id. Các bước chỉ đọc nên không hỏng dữ liệu, chỉ tốn thêm token. Chưa thử.
+- *Hai câu trả lời giống nhau tới cùng lúc?* Chỉ một câu giữ được chỗ. Câu kia nhận trạng thái bận và không chạy bước nào. Nếu Lambda giữ chỗ chết, người dùng gửi lại sau khi hết lease là được. Đã thử trên bản giả lập, hai câu chạy lần lượt.
 - *Sao không tự hạ lương rồi báo lại?* Đó là điều kiện người dùng nói rõ. Kết quả sai điều kiện trông vẫn giống kết quả đúng.
 
 ## 7. Một tin tuyển dụng đi từ đầu đến cuối
@@ -806,7 +914,7 @@ Dòng 1 và 4 tính một tháng 730 giờ. Dòng 2 và 3 tính một tháng 30 
 | 7 | Egress AWS khi Fabric đọc raw | 1 đến 2 GB × 0,12 [S42] | 0,12 đến 0,24 |
 | 8 | Thiết kế AWS thuần, để so sánh | Ước tính riêng của thiết kế đó | 19 đến 24 |
 
-- **Dòng 5, Spark.** Giả định chạy 13 phút mỗi ngày trên driver và một executor Medium, tức 16 vCore hay 8 CU: 8 × 13 ÷ 60 × 30 = 52,0 CU-giờ [S58].
+- **Dòng 5, Spark.** Giả định chạy 13 phút mỗi ngày trên driver và một executor Medium, tức 16 vCore hay 8 CU: 8 × 13 ÷ 60 × 30 = 52,0 CU-giờ [S58]. Chưa gồm `nb_metric_check`.
 - **Dòng 5, pipeline.** Giả định 20 activity run mỗi ngày: 20 × 0,0056 × 30 = 3,4 CU-giờ [S58].
 - **Dòng 5, ý nghĩa.** Khi pause, phần dùng đã được chia đều mà chưa trừ hết bị cộng vào hoá đơn [S38]. Mức 12,19 USD là trần.
 - **Kế hoạch pause.** Một Azure Automation runbook resume capacity lúc 06:00 và pause lúc 18:00 [S38]. Pipeline chạy 06:15, export puller chạy 07:30.
@@ -821,7 +929,7 @@ Chưa định giá được:
 - Compute của Warehouse cho MERGE Gold và truy vấn của analyst. Truy vấn Direct Lake.
 - Power BI Pro theo đầu người. Key Vault. Azure Automation.
 - Phí đọc OneLake qua API của export puller, và egress từ Azure.
-- Athena, S3 Vectors, Bedrock Knowledge Bases, Lambda export puller.
+- Athena, S3 Vectors, Bedrock Knowledge Bases, DynamoDB, Lambda export puller.
 - Mức miễn phí egress của AWS.
 
 ## 10. Đã kiểm gì và chưa kiểm gì
@@ -850,7 +958,7 @@ Bài kiểm là một script Python dùng DuckDB 2.0.1. Nó viết lại đúng 
 | 14 | Chạy chồng giống hệt | Cùng bảng tạm MERGE hai lần, vẫn một phiên bản |
 | 15 | Chạy chồng lệch | Xuất hiện dòng hiện hành thứ hai. Kiểm tra báo lỗi, không có dòng ledger, Gold không nạp run |
 
-Bài kiểm không phủ: Delta, T-SQL, SQL analytics endpoint, xung đột ghi thật giữa hai phiên, rebuild, và bản xuất.
+Bài kiểm không phủ: Delta, T-SQL, SQL analytics endpoint, xung đột ghi thật giữa hai phiên, rebuild, cột `first_seen_date`, và bản xuất.
 
 ### Đã kiểm bằng LangGraph trên máy
 
@@ -863,9 +971,25 @@ Một script Python, chưa đưa vào repo này, dùng LangGraph 1.2.25, `InMemo
 
 Bài kiểm không phủ:
 
-- LLM thật, Lambda, checkpointer bền, tìm kiếm thật, `check_open`, verifier, việc che dữ liệu cá nhân.
+- LLM thật, Lambda, DynamoDB thật, tìm kiếm thật, `check_open`, verifier, việc che dữ liệu cá nhân.
 - Rẽ nhánh theo từng nhãn, bộ lọc do agent tự thêm, giới hạn 2 lần tìm lại, số bước còn lại trong state.
 - Agent được gọi như tool hoặc subgraph, mã người dùng lấy từ token, hai câu trả lời cùng lúc.
+
+### Đã kiểm lưu checkpoint trên DynamoDB giả lập
+
+Một script Python, chưa đưa vào repo này, dùng `langgraph-checkpoint-aws` 1.3.0 và moto 5.2.6. Nó đạt 15 trên 15 phép kiểm:
+
+- Một điểm dừng ghi 4 dòng, mọi dòng có `ttl`, không có nội dung CV hay số điện thoại. Chế độ mặc định ghi 24 dòng.
+- Một graph và một saver mới vẫn resume được, không trích skill lại.
+- Trong lease, câu trả lời thứ hai nhận trạng thái bận. Sau lease, câu trả lời cũ nhận câu hỏi đang chờ và không chạy bước nào.
+- Tiến trình giữ chỗ chết thì sau lease gửi lại là chạy tiếp. Kết quả đã lưu mà chưa gửi thì gửi lại là nhận được. Câu hỏi khác không bị chặn.
+- `delete_thread` không để lại dòng checkpoint nào. Câu trả lời gửi sau đó không tìm thấy gì.
+
+Moto không chứng minh: quyền IAM, KMS, độ trễ, chi phí, việc xoá theo TTL, và hai câu trả lời chạy song song thật.
+
+### Đã kiểm SQL của bảng chỉ số
+
+Năm SQL template ở mục 5.5 được một script Python, chưa đưa vào repo này, lấy thẳng từ tài liệu và chạy bằng DuckDB trên dữ liệu giả. Kết quả khớp giá trị tính riêng bằng Python, kể cả khi không có tin nào đang mở. DAX chưa chạy, và Athena chưa chạy.
 
 ### Chưa kiểm
 
@@ -887,8 +1011,10 @@ Bài kiểm không phủ:
 16. Nguồn Việt Nam có tải được từ IP của AWS không. Chưa trang tuyển dụng nào được tải.
 17. Luật dữ liệu cá nhân áp thế nào cho dữ liệu lưu ở Singapore và cho CV gửi vào một LLM.
 18. Chất lượng tìm kiếm tiếng Việt của model embedding.
-19. Checkpointer của LangGraph trên Lambda: chỗ lưu, hạn dùng, mã hoá, và thời gian khởi động lạnh.
+19. Checkpointer trên DynamoDB thật: quyền IAM, KMS, độ trễ, chi phí, và thời gian khởi động lạnh của Lambda khi có LangGraph. Thời hạn giữ của sao lưu theo thời điểm trên DynamoDB: chưa mở tài liệu.
 20. Việc che tên và liên hệ trong câu hỏi trước khi câu hỏi vào graph state.
+21. Semantic model: chưa dựng, chưa measure nào chạy. Cú pháp trỏ lại và hai lượt triển khai lấy từ tài liệu và mã nguồn fabric-cicd, chưa chạy. Cách GitHub Actions đăng nhập để chạy DDL trên Warehouse, `IF OBJECT_ID` và việc tạo lại procedure: chưa kiểm.
+22. `evaluate_dax` trong một notebook chạy bằng workspace identity, và lượng CU nó dùng trên F2.
 
 ## 11. Lab 1 ngày trên Fabric trial
 
@@ -935,7 +1061,7 @@ SELECT job_key, valid_from FROM silver.job_posting GROUP BY job_key, valid_from 
 **Phần B, 2 giờ: nạp Gold có ledger trong một transaction**
 
 1. Refresh SQL analytics endpoint của Lakehouse trước, để Warehouse thấy dữ liệu Silver của phần A.
-2. Tạo `gold.fact_job_posting`, `gold.load_ledger` và procedure `gold.load_run` theo mẫu ở mục 5.3.
+2. Tạo `gold.fact_job_posting`, `gold.dim_date`, `gold.load_ledger` và procedure `gold.load_run` theo mẫu ở mục 5.3.
 3. Gọi procedure cho run 1 với số dòng đúng. Gọi lại lần hai.
 4. Gọi cho run 2 với số dòng cố ý sai.
 5. Chèn tạm một lệnh gây lỗi, ví dụ `SELECT 1/0`, vào giữa hai lệnh MERGE rồi gọi procedure. Sau đó bỏ lệnh đó đi.
@@ -976,7 +1102,7 @@ Kiểm chứng:
 
 ## 12. Nguồn
 
-`LEARN` là `https://learn.microsoft.com/en-us`. Ngày trong ngoặc là `ms.date` của trang. Mọi trang dưới đây được mở ngày 2026-12-03.
+`LEARN` là `https://learn.microsoft.com/en-us`. Ngày trong ngoặc là `ms.date` của trang. Mọi trang dưới đây được mở ngày 2026-12-03, trừ S69 tới S72 ngày 2026-12-04.
 
 - S1: LEARN/fabric/onelake/create-s3-shortcut (2024-07-25), không nhãn
 - S2: LEARN/fabric/onelake/amazon-storage-shortcut-entra-integration (2025-07-10), không nhãn
@@ -1046,3 +1172,7 @@ Kiểm chứng:
 - S66: https://docs.langchain.com/oss/python/langgraph/interrupts và https://docs.langchain.com/oss/python/langgraph/overview
 - S67: https://docs.langchain.com/oss/python/langgraph/checkpointers
 - S68: https://docs.langchain.com/oss/python/langgraph/graph-api
+- S69: https://github.com/microsoft/fabric-cicd, nhánh main: docs/how_to/parameterization.md, src/fabric_cicd/constants.py, src/fabric_cicd/fabric_workspace.py và src/fabric_cicd/_items/_warehouse.py (bản PyPI mới nhất là 1.5.0)
+- S70: LEARN/fabric/data-science/read-write-power-bi-python (2025-09-25), không nhãn
+- S71: https://pypi.org/project/langgraph-checkpoint-aws/ (README bản 1.3.0)
+- S72: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html
