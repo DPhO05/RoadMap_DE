@@ -26,16 +26,12 @@ A planned platform that collects job postings from public sources, keeps their c
 
 ### Serving: Agentic RAG (designed)
 
-- **Orchestration.** Designed a stateful agent flow: a router classifies the question, and an orchestrator with a step limit calls three specialist agents as tools.
-- **Agentic retrieval.** Designed query rewriting into filters and a search text, hybrid retrieval (semantic search plus exact skill match) merged by reciprocal rank fusion, and grading of the results. Weak results trigger at most two corrective retries.
-- **Grounded numbers.** Market questions fill parameters of predefined SQL templates, so figures come from a copy of Gold and not from the model.
-- **CV matching.** Skills are extracted into a fixed schema, code computes the score, and the model writes only the explanation.
-- **Human in the loop.** Designed three points where a person decides: clarify an unclear question, confirm or edit the extracted skills, and approve loosening a filter the user set.
-- **Interrupt and resume.** At each point the flow saves a checkpoint, stops, and continues from the answer. Steps before an interrupt are read-only, so a resume can replay them safely. Checkpoints would expire and hold masked skills, not CV text.
-- **Verification loop.** A verifier checks by code that cited postings are open and that digits appear in tool results. The first failure triggers a redo, the second returns a plain result list.
-- **Safety.** Posting text is untrusted input (indirect prompt injection): tools are read-only, and it must not add tools or steps.
-- **Index freshness.** A numbered daily export updates the index: upsert by job key, delete on close, and a count against Gold.
-- **Evaluation.** Planned a labelled set with recall at 10 against keyword search, router and tool-choice accuracy, injection tests, and traces of steps, tokens and latency. The multi-agent version has to beat a single-agent baseline.
+- **Orchestration.** Designed a stateful flow: a router classifies the question, and an orchestrator with a step limit calls three specialist agents as tools.
+- **Agentic retrieval.** Designed query rewriting, hybrid search merged by reciprocal rank fusion, and graded results with at most two corrective retries.
+- **Grounding.** Numbers come from predefined SQL templates on a copy of Gold, and code computes the CV match score. A verifier checks citations and digits, redoes once, then falls back to a plain result list.
+- **Human in the loop.** The flow pauses to clarify a question, confirm extracted CV skills, or approve loosening a filter the user set.
+- **Interrupt and resume.** Each pause saves an expiring checkpoint with masked skills, not CV text. Earlier steps are read-only, so a resume can replay them safely.
+- **Safety and evaluation.** Read-only tools against indirect prompt injection, and a planned test set on which the multi-agent version has to beat a single agent.
 - **Tech:** Lambda, Bedrock, S3 Vectors and Athena.
 
 ### Security, Cost and Delivery
