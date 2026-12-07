@@ -1,15 +1,16 @@
 # AI Text-to-SQL Agent: Interview Answers
 
-These are high-level answers to common questions about AI agents that answer business questions from governed data. Each answer works like a small problem-solving exercise, so it fits any platform: Microsoft Fabric, Databricks or a custom stack.
+These are high-level answers to common questions about AI agents that answer business questions from governed data. Each answer works like a small problem-solving exercise, and each one is backed by the design in [Job Market Data Platform on AWS and Microsoft Fabric](Job_market_fabric/cv.md).
+
+That project is a solo design. The Silver and Gold load rules and the agent's pause and resume were checked locally with fake data. Nothing has run on Fabric or AWS, so the answers say "I designed" unless a check ran.
 
 Every answer follows the same shape:
 
 - **What they want to know:** the real question behind the words.
 - **Say this first:** two or three sentences that answer it directly.
-- **Cover these aspects:** the points that show the full picture.
+- **General approach:** the points that cover the whole problem on any platform.
+- **From my project:** where the job market design shows that approach.
 - **Trap:** the mistake that loses the interviewer's trust.
-
-The same seven aspects come back in most answers: business goal, data and meaning, model, control flow, security, evaluation, and operations and cost.
 
 ## 1. Introduction and ownership
 
@@ -17,30 +18,42 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether your experience matches this role, in about 90 seconds.
 
-**Say this first:** "I am a data and AI engineer. I focus on two things: data pipelines that are safe to rerun, and AI agents that answer from approved business metrics instead of free SQL."
+**Say this first:** "I am an AI and data engineer. My latest project is a design for a job market data platform. AWS collects job postings, Microsoft Fabric runs the lakehouse and reporting, and a LangGraph agent answers job seekers from approved metrics."
 
-**Cover these aspects:**
+**General approach:**
 
 - **Now:** your role and the problems you like to solve, in one sentence.
-- **Proof:** one or two projects, one sentence each. Say clearly which parts were built and which were designed.
-- **How you work:** for example, you measure before you claim, and you put governance in the data layer, not in the prompt.
+- **Proof:** one or two projects, one sentence each, with a clear line between built and designed.
+- **How you work:** you measure before you claim, and you put governance in the data layer, not in the prompt.
 - **Why this role:** connect your work to their stack and their problem.
 
-**Trap:** reading your CV line by line. Pick the two points that match their job.
+**From my project:**
+
+- **Data side:** Bronze and Silver as Delta tables in a Lakehouse, Gold in a Fabric Warehouse, and a daily Fabric pipeline.
+- **Main problem solved:** most sources have no change log, so the design centres on change detection and loads that are safe to rerun.
+- **AI side:** analysts use Power BI, and job seekers search jobs, match a CV or ask market questions through the agent.
+- **Status:** design stage, with local checks of the load rules and the agent's pauses.
+
+**Trap:** reading the CV line by line. Pick the two points that match their job.
 
 ### 1.2 "Which part did you personally design and implement?"
 
 **What they want to know:** what you owned, and whether you are honest about it.
 
-**Say this first:** "I will go layer by layer and say for each one whether I designed it, built it, or measured it in a run."
+**Say this first:** "It is a solo design project, so I designed every layer. What I actually ran is smaller: the Silver and Gold load rules and the agent's pause and resume, checked locally with fake data. Nothing has run on Fabric or AWS yet."
 
-**Cover these aspects:**
+**General approach:**
 
 - **Map the system:** ingestion, transformation, semantic layer, agent, guardrails, evaluation and deployment.
-- **Status per layer:** designed, built, run, or measured. Never mix these words.
-- **Two or three decisions you owned:** for each one, the problem, the options, your choice and the result.
-- **Example decision:** "The agent may only use metrics from an approved catalog, so it cannot invent a definition of revenue."
-- **What others did:** name the parts other people owned, or what is not built yet.
+- **Status per layer:** designed, built, run or measured. Never mix these words.
+- **Decisions you owned:** for each one, the problem, the options, your choice and the result.
+
+**From my project, four decisions I can defend:**
+
+- **Change detection:** snapshots and content hashes. A posting closes only after two complete snapshots without it, or a 404. Only complete snapshots count, so a partial crawl cannot close a live job.
+- **Gold in a Warehouse:** facts, the posting-to-skill bridge and the load ledger commit in one transaction.
+- **No free SQL:** the market agent picks an approved metric, dimensions and filters. Code builds the query from a template.
+- **Privacy in saved state:** agent checkpoints keep masked skills, never CV text.
 
 **Trap:** saying "we built" when you mean "I designed". Interviewers ask one follow-up question to check this.
 
@@ -50,17 +63,23 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether you pick models with evidence, and how you stop the model from guessing business meaning.
 
-**Say this first:** "I do not pick one model for the whole agent. Each step gets the cheapest model that passes our test set. The semantic model is the contract: the agent can only use the metrics and dimensions defined there."
+**Say this first:** "Each step gets the cheapest model that passes the test set. In my design a small Bedrock model routes and grades, and a larger one plans and writes. The link to the semantic model is a shared metric catalog, so Power BI and the agent use the same approved definitions."
 
-**Cover these aspects:**
+**General approach:**
 
-- **Model per task:** a small, fast model for routing and the final wording. A stronger model for planning and query generation. No model at all for validation and number formatting.
-- **Selection criteria:** score on our test set, latency, cost per answer, tool-calling and structured-output support, context size, language support, and where the data is processed.
-- **Access:** every step calls models through one gateway. The model name sits in configuration, not in code.
-- **Semantic integration:** the agent receives compact metadata: metric names, definitions, synonyms, dimensions and valid filters. It does not receive the whole database schema.
-- **Query path:** map the user's words to approved metrics, build the query against the semantic layer or fill a parameterised template, validate it, then run it.
-- **One definition:** dashboards and the agent read the same metric definitions. A daily check compares the semantic model's numbers with the agent's query templates.
-- **Managed options:** the Fabric data agent and Databricks Genie also read a semantic layer. They are fast to set up, but the Fabric data agent's model cannot be changed.
+- **Model per task:** small and fast for routing and wording, stronger for planning and query building, none for validation.
+- **Selection criteria:** test-set score, latency, cost per answer, tool calling, structured output, context size, language support and data location.
+- **Access:** one model interface, with the model name in configuration, not in code.
+- **Semantic integration:** give the agent compact metadata (metric names, definitions, dimensions, valid filters), not the whole schema.
+- **One definition:** dashboards and the agent read the same metric definitions, and a check catches drift.
+
+**From my project:**
+
+- **Models:** every node calls the Bedrock Converse API, with its model ID in configuration.
+- **Semantic model:** Direct Lake on Gold, with a date table and DAX measures such as open postings, salary disclosure rate and demand by skill.
+- **Metric catalog:** each metric has a definition, a business owner, an approval status and a matching SQL template.
+- **Drift check:** a daily notebook evaluates each DAX measure through semantic link and compares it with its SQL template.
+- **Why the agent reads a copy:** the agent queries a read-only copy of Gold in Athena. It keeps answering when the Fabric capacity is paused, and shows the data date.
 
 **Trap:** naming a model brand as the answer. The interviewer wants the selection method.
 
@@ -68,16 +87,22 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether you govern meaning, not only data.
 
-**Say this first:** "Yes. Each metric has a business owner, a definition, a formula, a grain and an approval status. The agent only answers with approved metrics."
+**Say this first:** "Yes. Every metric in my catalog has a definition, a business owner, an approval status and a matching SQL template. The agent answers only with approved metrics."
 
-**Cover these aspects:**
+**General approach:**
 
 - **Technical metadata:** tables, columns, types, keys, relationships and data freshness.
 - **Business metadata:** definitions, synonyms, units, grain, allowed dimensions and default filters.
 - **Governance metadata:** owner, approval status, version, lineage and sensitivity labels.
-- **Usage metadata:** example questions and verified queries that show the agent good answers.
-- **Not approved yet:** the agent says the metric is not available and points the user to an analyst. It does not guess.
-- **Change process:** a new metric version goes through owner sign-off and the full test set before the agent uses it.
+- **Usage metadata:** example questions and verified queries.
+- **Not approved yet:** the agent says the metric is not available and does not guess.
+- **Change process:** a new metric version needs owner sign-off and a full test-set run.
+
+**From my project:**
+
+- **Catalog fields:** definition, business owner, approval status and SQL template for each metric.
+- **Validation:** code checks the agent's choice of metric, dimensions and filters against the catalog before any query runs.
+- **Same numbers everywhere:** the daily DAX and SQL comparison means a dashboard and an agent answer cannot drift apart unnoticed.
 
 **Trap:** describing metadata only as table and column names. The business layer is what makes answers correct.
 
@@ -87,21 +112,25 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether the flow is controlled, and how you catch wrong queries before users see them.
 
-**Say this first:** "The graph has fixed steps: route, clarify, plan, generate, validate, run and answer. Code decides the path. The model only does the language work, and every query passes several checks before it runs."
+**Say this first:** "The graph has a router, a clarify step, an orchestrator with a step limit, three specialist agents as tools and a code verifier. For market questions the model never writes SQL. It picks an approved metric, dimensions and filters, and code builds the query from a template."
 
-**Cover these aspects:**
+**General approach:**
 
-- **Tools:** metadata lookup, metric catalog search, a read-only query runner, a SQL parser for validation, and a clarification step that pauses the graph.
-- **Detecting ambiguity:** a term fits more than one metric, the time period is missing, an entity is unknown, or two filters conflict.
-- **Handling ambiguity:** ask the user with concrete options instead of guessing. The graph saves its state, waits, and continues from the same point.
-- **Learning from it:** log ambiguous questions and add the missing synonyms or examples.
-- **Validation layer 1, syntax:** parse the SQL.
-- **Validation layer 2, policy:** only SELECT, only approved objects, required filters present, a row limit and a timeout.
-- **Validation layer 3, meaning:** the metrics, grain and joins match the plan.
-- **Validation layer 4, dry run:** run EXPLAIN before the real query.
-- **Validation layer 5, result:** check for empty, very large or out-of-range results.
-- **On failure:** retry generation once with the error, then ask a clarifying question.
-- **Numbers:** code copies numbers from the result into the answer. The model never types a number itself.
+- **Tools:** metadata lookup, catalog search, a read-only query runner, a validator and a clarification step that pauses the graph.
+- **Detecting ambiguity:** a term fits more than one metric, the period is missing, an entity is unknown, or two filters conflict.
+- **Handling ambiguity:** ask with concrete options instead of guessing, save the state, and continue from the same point.
+- **Validating free SQL, when it exists:** parse it, allow only SELECT on approved objects, add a row limit and timeout, run EXPLAIN, then check the result.
+- **Safer still:** replace free SQL with a structured choice and a parameterised template.
+- **Numbers:** code copies numbers from the result. The model never types a number itself.
+
+**From my project:**
+
+- **Pauses:** the graph stops with an interrupt when a term fits more than one metric or the period is missing. It also stops to confirm skills taken from a CV, and before loosening a filter the user set.
+- **Saved state:** each pause writes an expiring DynamoDB checkpoint with masked skills.
+- **Validation:** code validates the structured choice against the metric catalog, then fills a parameterised SQL template on the read-only Gold copy.
+- **Retrieval for job search:** query rewriting, hybrid search merged by reciprocal rank fusion, and at most two corrective retries.
+- **Verifier:** checks citations and digits, then falls back to a plain result list.
+- **Checked:** the three pauses, resume, expiry and saved state ran in LangGraph on a laptop, with fake data and no model.
 
 **Trap:** saying the model "checks its own SQL". Validation must be code.
 
@@ -109,33 +138,44 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** your design principle, not a number.
 
-**Say this first:** "One node has one responsibility with a typed input and output. The number of nodes follows the responsibilities, usually five to seven. A node uses an LLM only when it needs language understanding."
+**Say this first:** "One node has one job with a typed input and output. My graph has seven parts: router, clarify, orchestrator, three specialist agents and a verifier. Only the language steps use a model."
 
-**Cover these aspects:**
+**General approach:**
 
-- **Typical nodes:** router, clarify, planner, query generator, validator, runner and answer writer.
-- **Nodes without a model:** the validator and the runner are plain code.
-- **Model per node:** routing and answer writing use a small model. Planning and query generation use the strongest model that passes the test set at an acceptable cost.
-- **Per-node evaluation:** each node has its own test cases, so a weak node is visible and can be swapped alone.
-- **Guard on the loop:** a step limit and a retry limit, so the agent cannot loop forever.
+- **Node count follows responsibilities:** usually five to seven. Adding nodes adds latency, cost and failure points.
+- **No model where code works:** validation, query running and scoring are plain code.
+- **Per-node evaluation:** each node has its own test cases, so a weak node can be swapped alone.
+- **Loop guard:** a step limit and a retry limit.
 
-**Trap:** adding nodes to look advanced. Each extra LLM call adds latency, cost and a new failure point.
+**From my project:**
+
+- **Small model:** routing and grading.
+- **Larger model:** planning and writing the answer.
+- **Code only:** the verifier, the CV match score and the SQL templates.
+- **Specialist agents as tools:** job search, CV match and market questions, called by the orchestrator within a step limit.
+
+**Trap:** adding nodes to look advanced.
 
 ### 3.3 "Why did you choose those models, when newer ones exist? Was it your decision or your manager's?"
 
 **What they want to know:** how you make technical decisions under real constraints.
 
-**Say this first:** "Model choice is a decision with constraints, not only quality. We compared candidates on our own test set, then checked cost, latency and what security and procurement had approved."
+**Say this first:** "Model choice is a decision with constraints, not only quality. In my design the models come from Amazon Bedrock, because the agent runs on AWS beside its data copy. The exact model per node is picked by the test set, not by brand."
 
-**Cover these aspects:**
+**General approach:**
 
 - **Quality:** the score on the team's own questions, not public benchmarks.
-- **Constraints:** an approved vendor contract, data residency, availability on the client's cloud, language support and rate limits.
-- **Process:** shortlist, evaluate, decide with the stakeholders, write down why, and review again on a fixed schedule.
-- **Ownership:** say plainly who made the final call and what evidence you gave them.
-- **Not permanent:** the design lets the team swap the model later without a redesign.
+- **Constraints:** approved vendor contracts, data location, availability on the client's cloud, language support and rate limits.
+- **Process:** shortlist, evaluate, decide with stakeholders, record why, and review on a fixed schedule.
+- **Ownership:** say plainly who made the final call and what evidence supported it.
 
-**Trap:** blaming a manager, or claiming the newest model is always better. Newer models can change behaviour and cost.
+**From my project:**
+
+- **One interface:** the Converse API lets one node change vendor or version without code changes.
+- **Managed controls:** Bedrock Guardrails mask personal data on the same platform.
+- **Who decided:** it is a solo project, so the choice is mine. In a team, I would bring the test-set results to the people who own the decision.
+
+**Trap:** blaming a manager, or claiming the newest model is always better.
 
 ## 4. Guardrails and sensitive data
 
@@ -143,19 +183,24 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether security is built into the data and identity layers, or only written in a prompt.
 
-**Say this first:** "I design it so the agent cannot reach sensitive data at all, instead of asking it not to look. The protection sits in the data layer and in identity. Prompt rules are only the last layer."
+**Say this first:** "I design it so the agent cannot reach personal data at all, instead of asking it not to look. In my project Gold has no personal columns, OneLake security hides them in Silver, and the agent reads a copy without them."
 
-**Cover these aspects:**
+**General approach:**
 
-- **Data minimisation:** the layer the agent reads has no personal columns. Column masks and row-level security cover anything that remains.
-- **Identity:** queries run under the asking user's identity, so row-level security applies per user.
-- **Identity trap:** a shared service account sees what the account can see, not what the user can see. Use one only with a tightly scoped role.
+- **Data minimisation:** the layer the agent reads has no personal columns. Masks and row-level security cover the rest.
+- **Identity:** a shared service account sees what the account can see, not what the user can see. Scope it tightly, or run queries as the user.
 - **Tools:** read-only access, an allow-list of objects, row limits and timeouts.
-- **Input checks:** detect personal data and prompt injection in questions. Treat tool results as data, never as instructions.
-- **Output checks:** redact sensitive values, verify numbers and citations, and refuse questions outside the agent's scope.
-- **Vendor and model:** where the data is processed, how long it is kept, and whether it is used for training.
-- **Audit:** log the question, the generated query, the identity and the decision.
-- **Testing:** the test set includes injection and data-leak cases that must be refused.
+- **Input checks:** detect personal data and prompt injection. Treat tool results as data, never as instructions.
+- **Output checks:** redact, verify numbers and citations, and refuse out-of-scope questions.
+- **Vendor:** where data is processed, how long it is kept, and whether it trains the model.
+- **Audit and tests:** log every question, query and decision, and keep leak and injection cases in the test set.
+
+**From my project:**
+
+- **Data layer:** no personal columns in Gold, and OneLake security on Silver.
+- **Agent tools:** read-only, on a copy of Gold that has no personal data.
+- **Model layer:** Bedrock Guardrails mask personal data, and tool results are treated as data, not instructions.
+- **Saved state:** checkpoints hold masked skills and never the CV text.
 
 **Trap:** "The system prompt tells the model not to show personal data." That is not a control.
 
@@ -165,17 +210,22 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether your accuracy number is real, and how you would improve it.
 
-**Say this first:** "Accuracy means the query returns the same result as an answer the business has approved. We measure it on a fixed test set after every change. A new model goes through the same test. It does not trigger a redesign."
+**Say this first:** "I do not quote an accuracy number, because the agent is designed but not built. I can show how it is measured: a fixed test set gates every prompt or model change, and a new model goes through that gate instead of a redesign."
 
-**Cover these aspects:**
+**General approach:**
 
 - **Definition:** execution accuracy, meaning the result sets match. Two different SQL texts can both be correct.
-- **Test set:** real user questions with owner-approved answers, grouped by difficulty and topic.
-- **Behaviour cases:** questions where the right action is to ask for clarification, and questions the agent must refuse.
-- **Report by group:** one overall number can hide a weak area. Report each group, the sample size, latency, cost and the clarification rate.
-- **In production:** user feedback, sampled human review and tracing of every run.
-- **Improvement:** better metadata, synonyms, verified examples and prompts. This is evaluation and tuning, not model training.
-- **Latest model:** run it through the same test set, node by node, and adopt it only where it wins.
+- **Test set:** real questions with owner-approved answers, grouped by difficulty and topic.
+- **Behaviour cases:** questions that should trigger a clarification, and questions the agent must refuse.
+- **Report by group:** one overall number hides weak areas. Report each group, sample size, latency, cost and clarification rate.
+- **Improvement:** better metadata, examples and prompts. This is evaluation and tuning, not model training.
+
+**From my project:**
+
+- **Job search:** recall at 10, compared against plain keyword search.
+- **Market questions:** exact numbers against expected results.
+- **Unclear questions:** the agent must pause at the right point.
+- **Architecture check:** the multi-agent flow must beat a single agent, or it is not worth its cost.
 
 **Trap:** quoting a number you cannot explain or have not measured yourself.
 
@@ -185,16 +235,20 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **Say this first:** "The model is a configuration value, not part of the design. Each swap is a qualification run: adapt the prompt, pass the test set, roll out in stages, and keep a rollback."
 
-**Cover these aspects:**
+**General approach:**
 
-- **Gateway:** every node calls models through one interface. Workflow, tools, guardrails and the semantic layer do not know which model runs.
-- **Configuration per role:** model ID, parameters and prompt version for each node. Pin exact model versions.
-- **Prompt variants:** keep one prompt version per model where needed. Prompts written for an older model can lower a newer model's quality.
-- **Contract checks:** tool-call format, structured output, token counts and supported parameters. Even an upgrade from the same vendor can change parameters or defaults.
+- **One interface:** workflow, tools, guardrails and the semantic layer do not know which model runs.
+- **Configuration per node:** model ID, parameters and prompt version. Pin exact versions.
+- **Contract checks:** tool-call format, structured output, token counts and supported parameters can change, even within one vendor.
 - **Test-set gate:** the candidate must match or beat the current model on accuracy, cost and latency.
-- **Rollout:** shadow traffic first, then a small share of users, with the old model kept as a fallback. Rollback is a configuration change.
-- **When to swap:** vendor retirement dates, a measured quality gain or a cost reduction. Not the calendar alone.
-- **Managed agents:** with the Fabric data agent you cannot change its model. You can swap your own orchestration layer, and you rerun the test set whenever the vendor upgrades.
+- **Rollout:** shadow traffic, then a small share of users, with the old model as fallback.
+- **When to swap:** vendor retirement dates, a measured gain or a lower cost. Not the calendar alone.
+
+**From my project:**
+
+- **Swap point:** every node calls the Bedrock Converse API with its model ID in configuration.
+- **Gate:** a new model replaces the old one only after passing the same test set.
+- **Managed agents:** the Fabric data agent's model cannot be changed. That was one reason to keep the job seeker agent custom.
 
 **Trap:** promising that a new model is "just a config change" with no testing.
 
@@ -202,19 +256,25 @@ The same seven aspects come back in most answers: business goal, data and meanin
 
 **What they want to know:** whether you know where determinism really comes from.
 
-**Say this first:** "Yes, I would keep LangGraph for the fixed workflow. Determinism does not come from the framework. It comes from limiting what the model decides and moving the rest into code and approved queries."
+**Say this first:** "Yes, I keep LangGraph for the fixed workflow. Determinism does not come from the framework. It comes from limiting what the model decides and moving the rest into code and approved queries."
 
-**Cover these aspects:**
+**General approach:**
 
-- **Fewer model decisions:** approved metrics and parameterised query templates for frequent questions.
+- **Fewer model decisions:** approved metrics and parameterised templates for frequent questions.
 - **Fixed formats:** structured outputs with a schema at every model step.
-- **Numbers from code:** results come from the query and are formatted by code.
-- **Repeatable answers:** cache answers by question and data version, so the same question on the same data gives the same answer.
-- **Model settings:** use a low temperature where the model supports it. It reduces variation but does not guarantee it, and some newer models do not accept the parameter.
-- **What LangGraph adds:** an explicit graph, pauses for user input, saved state, retries and step limits. It controls the flow, not the model's wording.
-- **New tools:** the Fabric data agent, Databricks Genie and Snowflake Cortex Analyst give fast, governed question answering. None of them promises deterministic output, and their models are fixed or chosen by the vendor.
-- **Combining them:** when the data lives in Fabric, the data agent can be one tool inside the graph through its MCP endpoint. The fixed steps stay in code.
-- **Proof:** a regression test set catches changes, including changes caused by vendor model upgrades.
+- **Model settings:** a low temperature reduces variation but does not guarantee it, and some newer models do not accept the parameter.
+- **What LangGraph adds:** an explicit graph, pauses for user input, saved state, retries and step limits.
+- **New tools:** the Fabric data agent, Databricks Genie and Snowflake Cortex Analyst answer quickly from governed data, but none promises deterministic output.
+- **Combining them:** a Fabric data agent can be one tool inside the graph through its MCP endpoint, while the fixed steps stay in code.
+- **Proof:** a regression test set catches changes, including vendor model upgrades.
+
+**From my project:**
+
+- **Fixed output schemas** at every model step.
+- **Numbers come from SQL results**, and code computes the CV match score.
+- **The verifier** checks citations and digits, then falls back to a plain result list.
+- **Fabric data agent:** compared and kept as an option for internal analysts.
+- **Why the job seeker agent stays custom:** the data agent supports English only, its model cannot be changed, and chat answers stop at 25 rows on its generally available runtime.
 
 **Trap:** claiming any LLM tool is deterministic. Say what you control and how you test it.
 
